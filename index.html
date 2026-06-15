@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Traj2Stroke 线段渲染可视化</title>
+  <style>
+    :root {
+      --bg: #f7f0e4;
+      --panel: rgba(255, 250, 242, 0.92);
+      --panel-solid: #fffaf2;
+      --ink: #372f28;
+      --muted: #756a5d;
+      --line: #e3d5c3;
+      --accent: #9b6d4d;
+      --accent-strong: #7f5539;
+      --soft: #f1dfc8;
+      --blue: #426b83;
+      --red: #d24a3a;
+      --shadow: 0 16px 40px rgba(77, 57, 38, 0.16);
+      --shadow-light: 0 9px 24px rgba(77, 57, 38, 0.11);
+      --ease: cubic-bezier(.2, .86, .18, 1);
+      --ease-out: cubic-bezier(.16, 1, .3, 1);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 12% 8%, rgba(255,255,255,0.88), transparent 34%),
+        radial-gradient(circle at 92% 0%, rgba(238,214,178,0.45), transparent 30%),
+        linear-gradient(135deg, #fbf4e9 0%, #f2e2cc 100%);
+      overflow-x: hidden;
+    }
+
+    .app {
+      width: min(1480px, calc(100vw - 36px));
+      margin: 24px auto;
+      display: grid;
+      grid-template-columns: minmax(760px, 1fr) 430px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .left, .right {
+      background: var(--panel);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(227, 213, 195, .85);
+      border-radius: 28px;
+      box-shadow: var(--shadow-light);
+    }
+
+    .left {
+      padding: 18px;
+      min-width: 0;
+    }
+
+    .right {
+      position: sticky;
+      top: 18px;
+      padding: 20px 20px 24px;
+      max-height: calc(100vh - 36px);
+      overflow: auto;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      gap: 18px;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+
+    .title {
+      margin: 0;
+      font-size: 22px;
+      letter-spacing: .02em;
+      line-height: 1.25;
+    }
+
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    button, input[type="number"] {
+      font: inherit;
+    }
+
+    .btn {
+      border: 1px solid rgba(155, 109, 77, .25);
+      background: #fff7eb;
+      color: var(--accent-strong);
+      border-radius: 999px;
+      padding: 9px 14px;
+      cursor: pointer;
+      box-shadow: 0 5px 14px rgba(127,85,57,.08);
+      transition: transform .22s var(--ease), box-shadow .22s var(--ease), background .22s var(--ease), color .22s var(--ease);
+      white-space: nowrap;
+    }
+
+    .btn:hover { transform: translateY(-1px); box-shadow: 0 10px 20px rgba(127,85,57,.12); }
+    .btn:active { transform: translateY(0) scale(.98); }
+    .btn.primary { background: var(--accent); color: #fffdf8; }
+    .btn.warn { background: #fff1eb; color: #b13f32; border-color: rgba(210,74,58,.25); }
+    .btn.active { background: #2f3b3e; color: #fffaf2; border-color: #2f3b3e; }
+
+    .canvas-wrap {
+      position: relative;
+      border-radius: 24px;
+      overflow: hidden;
+      background: linear-gradient(180deg, #fffdf8 0%, #f7efe3 100%);
+      border: 1px solid rgba(226, 211, 190, .95);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 16px 32px rgba(80, 55, 30, .08);
+    }
+
+    #mainCanvas {
+      width: 100%;
+      display: block;
+      cursor: crosshair;
+      background: #fffaf1;
+    }
+
+    .hint-pill {
+      position: absolute;
+      left: 18px;
+      bottom: 16px;
+      max-width: calc(100% - 36px);
+      padding: 10px 14px;
+      border-radius: 999px;
+      color: #5a4c40;
+      background: rgba(255,250,242,.86);
+      border: 1px solid rgba(227,213,195,.9);
+      box-shadow: 0 8px 20px rgba(80,55,30,.10);
+      font-size: 13px;
+      pointer-events: none;
+      transition: opacity .28s var(--ease-out), transform .28s var(--ease-out);
+    }
+
+    .maps-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+      overflow: visible;
+    }
+
+    .map-card {
+      position: relative;
+      padding: 10px;
+      border-radius: 20px;
+      background: rgba(255,252,246,.94);
+      border: 1px solid rgba(227,213,195,.9);
+      box-shadow: 0 8px 18px rgba(80,55,30,.08);
+      transition: transform .36s var(--ease), box-shadow .36s var(--ease), z-index 0s linear;
+      cursor: zoom-in;
+      transform-origin: center bottom;
+      z-index: 1;
+    }
+
+    .map-card:hover {
+      transform: translateY(-8px) scale(1.22);
+      box-shadow: 0 24px 54px rgba(70,50,30,.22);
+      z-index: 10;
+    }
+
+    .map-card canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 8 / 5.2;
+      border-radius: 14px;
+      background: #fbf2e6;
+    }
+
+    .map-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .mini-badge {
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #f1e1cc;
+      color: #7d6149;
+      font-size: 11px;
+    }
+
+    .section-title {
+      font-size: 14px;
+      color: var(--accent-strong);
+      margin: 18px 0 10px;
+      letter-spacing: .04em;
+      font-weight: 700;
+    }
+
+    .formula-box {
+      padding: 14px;
+      border-radius: 20px;
+      background: linear-gradient(180deg, #fffdf8, #fff5e7);
+      border: 1px solid rgba(227,213,195,.95);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.8);
+    }
+
+    .formula-line {
+      margin: 0 0 10px;
+      font-family: "Times New Roman", "Cambria Math", serif;
+      font-size: 17px;
+      line-height: 1.45;
+      color: #2f2924;
+    }
+
+    .formula-note {
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.65;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .control label {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 5px;
+    }
+
+    .control input {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 8px 9px;
+      background: #fffaf4;
+      color: var(--ink);
+      outline: none;
+      transition: box-shadow .2s var(--ease), border-color .2s var(--ease);
+    }
+
+    .control input:focus {
+      border-color: rgba(155,109,77,.65);
+      box-shadow: 0 0 0 4px rgba(155,109,77,.10);
+    }
+
+    .status {
+      margin-top: 12px;
+      padding: 11px 13px;
+      border-radius: 16px;
+      background: #f8ecd9;
+      color: #6f5742;
+      font-size: 13px;
+      line-height: 1.55;
+      border: 1px dashed rgba(155,109,77,.35);
+    }
+
+    .point-list {
+      display: grid;
+      gap: 12px;
+      margin-top: 10px;
+    }
+
+    .point-card {
+      position: relative;
+      padding: 13px 13px 12px;
+      border-radius: 20px;
+      background: rgba(255,252,247,.96);
+      border: 1px solid rgba(227,213,195,.95);
+      box-shadow: 0 10px 24px rgba(72, 50, 28, .08);
+      overflow: hidden;
+      transition: transform .24s var(--ease), box-shadow .24s var(--ease);
+    }
+
+    .point-card:hover { transform: translateY(-2px); box-shadow: 0 16px 32px rgba(72,50,28,.12); }
+
+    .point-card:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: -7px;
+      border-bottom: 1px dashed rgba(155,109,77,.38);
+    }
+
+    .point-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 9px;
+    }
+
+    .point-name {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+    }
+
+    .dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      box-shadow: 0 0 0 4px rgba(155,109,77,.12);
+      background: var(--accent);
+      flex: none;
+    }
+
+    .dot.red { background: var(--red); box-shadow: 0 0 0 4px rgba(210,74,58,.12); }
+    .dot.blue { background: var(--blue); box-shadow: 0 0 0 4px rgba(66,107,131,.12); }
+    .dot.gold { background: #d99f43; box-shadow: 0 0 0 4px rgba(217,159,67,.14); }
+
+    .point-delete {
+      border: 0;
+      background: #fff2ec;
+      color: #a84637;
+      border-radius: 999px;
+      padding: 5px 9px;
+      cursor: pointer;
+      transition: transform .2s var(--ease), background .2s var(--ease);
+      font-size: 12px;
+    }
+
+    .point-delete:hover { transform: scale(1.04); background: #ffe6dd; }
+
+    .kv {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .kv b { color: #3c342d; font-weight: 650; }
+
+    .empty {
+      padding: 22px 16px;
+      border-radius: 20px;
+      border: 1px dashed rgba(155,109,77,.32);
+      background: rgba(255,250,242,.72);
+      text-align: center;
+      color: var(--muted);
+      line-height: 1.7;
+      font-size: 13px;
+    }
+
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(45, 36, 27, .48);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 99;
+      padding: 28px;
+      opacity: 0;
+      transition: opacity .34s var(--ease-out);
+    }
+
+    .overlay.show {
+      display: flex;
+      opacity: 1;
+    }
+
+    .modal {
+      width: min(1100px, 94vw);
+      background: #fffaf2;
+      border-radius: 28px;
+      border: 1px solid rgba(255,255,255,.66);
+      box-shadow: 0 30px 90px rgba(20, 15, 10, .34);
+      padding: 16px;
+      transform: translateY(22px) scale(.94);
+      opacity: 0;
+      transition: transform .42s var(--ease-out), opacity .42s var(--ease-out);
+    }
+
+    .overlay.show .modal { transform: translateY(0) scale(1); opacity: 1; }
+
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 2px 4px 12px;
+    }
+
+    .modal-title { font-size: 16px; font-weight: 750; }
+    .modal-close {
+      border: 0;
+      border-radius: 999px;
+      background: #f3e3cf;
+      color: #7d6049;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+
+    #fullCanvas {
+      width: 100%;
+      display: block;
+      border-radius: 20px;
+      background: #fff4e6;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      transform: translate(-50%, 18px) scale(.98);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 120;
+      max-width: min(600px, calc(100vw - 36px));
+      padding: 12px 16px;
+      border-radius: 999px;
+      background: rgba(60, 48, 38, .92);
+      color: #fffaf2;
+      box-shadow: 0 18px 44px rgba(20, 15, 10, .24);
+      transition: opacity .28s var(--ease-out), transform .28s var(--ease-out);
+      font-size: 13px;
+    }
+
+    .toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+
+    @media (max-width: 1180px) {
+      .app { grid-template-columns: 1fr; }
+      .right { position: static; max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <section class="left">
+      <div class="header">
+        <div>
+          <h1 class="title">Traj2Stroke 线段渲染可视化</h1>
+          <p class="subtitle">先选取起点和终点，再添加任意查询点。第一下点击定坐标，移动鼠标调整高度圆，第二下点击确认高度。</p>
+        </div>
+        <div class="toolbar">
+          <button id="eraseBtn" class="btn">擦除模式</button>
+          <button id="resetBtn" class="btn warn">清空全部</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="mainCanvas" width="800" height="520"></canvas>
+        <div id="canvasHint" class="hint-pill">请先点击画布选取起点 A。</div>
+      </div>
+
+      <div class="maps-row">
+        <div class="map-card" data-map="distance">
+          <canvas id="distanceCanvas" width="400" height="260"></canvas>
+          <div class="map-title"><span>Distance Map</span><span class="mini-badge">hover / click</span></div>
+        </div>
+        <div class="map-card" data-map="height">
+          <canvas id="heightCanvas" width="400" height="260"></canvas>
+          <div class="map-title"><span>Height Map</span><span class="mini-badge">hover / click</span></div>
+        </div>
+        <div class="map-card" data-map="darkness">
+          <canvas id="darknessCanvas" width="400" height="260"></canvas>
+          <div class="map-title"><span>Darkness Map</span><span class="mini-badge">hover / click</span></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="right">
+      <div class="section-title">计算公式</div>
+      <div class="formula-box">
+        <p class="formula-line">t = clamp(((g-u)·(v-u)) / ||v-u||², 0, 1)</p>
+        <p class="formula-line">h(g) = (1-t)h<sub>u</sub> + t h<sub>v</sub></p>
+        <p class="formula-line">Thickness(g) = αh(g) + β</p>
+        <p class="formula-line">Darkness(g) = clamp(1 − Distance(g)/Thickness(g), 0, 1)<sup>c</sup></p>
+        <p class="formula-note">提示：论文说明 α、β、c 是可学习参数，但未给出具体数值。这里采用便于课堂演示的默认值，均可手动调整。</p>
+        <div class="controls">
+          <div class="control"><label for="alphaInput">α</label><input id="alphaInput" type="number" step="0.5" value="-12" /></div>
+          <div class="control"><label for="betaInput">β</label><input id="betaInput" type="number" step="0.5" value="18" /></div>
+          <div class="control"><label for="cInput">c</label><input id="cInput" type="number" step="0.1" value="1.7" min="0.1" /></div>
+        </div>
+      </div>
+
+      <div id="status" class="status">还没有完整线段。请选取两个始末点后，系统会计算 Distance、Height、Thickness 和 Darkness。</div>
+
+      <div class="section-title">选取点的数值</div>
+      <div id="pointList" class="point-list">
+        <div class="empty">暂无选取点。<br>在左侧画布上点击一次放置坐标，移动鼠标调整高度，再点击一次确认。</div>
+      </div>
+    </aside>
+  </div>
+
+  <div id="overlay" class="overlay">
+    <div class="modal">
+      <div class="modal-head">
+        <div id="modalTitle" class="modal-title">Map</div>
+        <button id="modalClose" class="modal-close">关闭</button>
+      </div>
+      <canvas id="fullCanvas" width="1000" height="650"></canvas>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const mainCanvas = document.getElementById('mainCanvas');
+    const ctx = mainCanvas.getContext('2d');
+    const distanceCanvas = document.getElementById('distanceCanvas');
+    const heightCanvas = document.getElementById('heightCanvas');
+    const darknessCanvas = document.getElementById('darknessCanvas');
+    const dctx = distanceCanvas.getContext('2d');
+    const hctx = heightCanvas.getContext('2d');
+    const dkctx = darknessCanvas.getContext('2d');
+    const fullCanvas = document.getElementById('fullCanvas');
+    const fctx = fullCanvas.getContext('2d');
+
+    const eraseBtn = document.getElementById('eraseBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const alphaInput = document.getElementById('alphaInput');
+    const betaInput = document.getElementById('betaInput');
+    const cInput = document.getElementById('cInput');
+    const pointList = document.getElementById('pointList');
+    const statusEl = document.getElementById('status');
+    const hintEl = document.getElementById('canvasHint');
+    const overlay = document.getElementById('overlay');
+    const modalTitle = document.getElementById('modalTitle');
+    const modalClose = document.getElementById('modalClose');
+    const toast = document.getElementById('toast');
+
+    const W = mainCanvas.width;
+    const H = mainCanvas.height;
+    const MW = distanceCanvas.width;
+    const MH = distanceCanvas.height;
+
+    let startPoint = null;
+    let endPoint = null;
+    let probes = [];
+    let pending = null;
+    let eraseMode = false;
+    let activeFullMap = null;
+    let nextId = 1;
+
+    const pointColors = {
+      start: '#d24a3a',
+      end: '#426b83',
+      probe: '#d99f43'
+    };
+
+    const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+    const fmt = (x, n = 3) => Number.isFinite(x) ? x.toFixed(n) : '—';
+
+    function canvasPos(evt) {
+      const rect = mainCanvas.getBoundingClientRect();
+      return {
+        x: clamp((evt.clientX - rect.left) / rect.width * W, 0, W),
+        y: clamp((evt.clientY - rect.top) / rect.height * H, 0, H)
+      };
+    }
+
+    function radiusToHeight(r) {
+      return clamp(r / 120, 0, 1.2);
+    }
+
+    function heightToRadius(h) {
+      return clamp(h * 120, 2, 144);
+    }
+
+    function getAlpha() { return parseFloat(alphaInput.value) || 0; }
+    function getBeta() { return parseFloat(betaInput.value) || 1; }
+    function getC() { return Math.max(0.1, parseFloat(cInput.value) || 1); }
+
+    function allPoints() {
+      const arr = [];
+      if (startPoint) arr.push(startPoint);
+      if (endPoint) arr.push(endPoint);
+      return arr.concat(probes);
+    }
+
+    function getRoleLabel(p) {
+      if (p.role === 'start') return '起点 A';
+      if (p.role === 'end') return '终点 B';
+      return `查询点 P${p.index}`;
+    }
+
+    function makePoint(x, y, h) {
+      if (!startPoint) return { id: nextId++, role: 'start', x, y, h, index: 'A' };
+      if (!endPoint) return { id: nextId++, role: 'end', x, y, h, index: 'B' };
+      return { id: nextId++, role: 'probe', x, y, h, index: probes.length + 1 };
+    }
+
+    function storePoint(p) {
+      if (p.role === 'start') startPoint = p;
+      else if (p.role === 'end') endPoint = p;
+      else probes.push(p);
+    }
+
+    function removePoint(id) {
+      if (startPoint && startPoint.id === id) {
+        startPoint = null;
+        showToast('起点 A 已擦除。请重新选取两个始末点后再计算数值。');
+      } else if (endPoint && endPoint.id === id) {
+        endPoint = null;
+        showToast('终点 B 已擦除。请重新选取两个始末点后再计算数值。');
+      } else {
+        const before = probes.length;
+        probes = probes.filter(p => p.id !== id);
+        probes.forEach((p, i) => p.index = i + 1);
+        if (before !== probes.length) showToast('查询点已擦除，数值已重新计算。');
+      }
+      pending = null;
+      update();
+    }
+
+    function findNearestPoint(x, y, threshold = 16) {
+      let best = null;
+      let bestD = Infinity;
+      for (const p of allPoints()) {
+        const d = Math.hypot(p.x - x, p.y - y);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      return bestD <= threshold ? best : null;
+    }
+
+    function computeAt(x, y) {
+      if (!startPoint || !endPoint) return null;
+      const u = startPoint;
+      const v = endPoint;
+      const dx = v.x - u.x;
+      const dy = v.y - u.y;
+      const len2 = dx * dx + dy * dy;
+      if (len2 < 1e-6) return null;
+      const tRaw = ((x - u.x) * dx + (y - u.y) * dy) / len2;
+      const t = clamp(tRaw, 0, 1);
+      const qx = u.x + t * dx;
+      const qy = u.y + t * dy;
+      const distance = Math.hypot(x - qx, y - qy);
+      const height = (1 - t) * u.h + t * v.h;
+      const thicknessRaw = getAlpha() * height + getBeta();
+      const thickness = Math.max(1, thicknessRaw);
+      const darkness = Math.pow(clamp(1 - distance / thickness, 0, 1), getC());
+      return { tRaw, t, qx, qy, distance, height, thicknessRaw, thickness, darkness };
+    }
+
+    function drawPaperTexture(context, width, height) {
+      context.clearRect(0, 0, width, height);
+      const grad = context.createLinearGradient(0, 0, width, height);
+      grad.addColorStop(0, '#fffdf8');
+      grad.addColorStop(1, '#f5ead8');
+      context.fillStyle = grad;
+      context.fillRect(0, 0, width, height);
+      context.save();
+      context.globalAlpha = 0.16;
+      context.strokeStyle = '#e6d8c6';
+      context.lineWidth = 1;
+      for (let x = 0; x <= width; x += 40) {
+        context.beginPath(); context.moveTo(x, 0); context.lineTo(x, height); context.stroke();
+      }
+      for (let y = 0; y <= height; y += 40) {
+        context.beginPath(); context.moveTo(0, y); context.lineTo(width, y); context.stroke();
+      }
+      context.restore();
+    }
+
+    function drawMain() {
+      drawPaperTexture(ctx, W, H);
+
+      if (startPoint && endPoint) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(60, 48, 38, 0.74)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(startPoint.x, startPoint.y);
+        ctx.lineTo(endPoint.x, endPoint.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // draw a soft approximated rendered stroke preview
+        const steps = 100;
+        for (let i = steps; i >= 0; i--) {
+          const t = i / steps;
+          const x = startPoint.x + (endPoint.x - startPoint.x) * t;
+          const y = startPoint.y + (endPoint.y - startPoint.y) * t;
+          const h = (1 - t) * startPoint.h + t * endPoint.h;
+          const thick = Math.max(1, getAlpha() * h + getBeta());
+          ctx.fillStyle = 'rgba(69, 54, 42, 0.055)';
+          ctx.beginPath();
+          ctx.arc(x, y, thick, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      for (const p of allPoints()) drawPoint(ctx, p, true);
+
+      if (pending) {
+        ctx.save();
+        const h = radiusToHeight(pending.radius || 0);
+        const r = heightToRadius(h);
+        ctx.strokeStyle = 'rgba(155, 109, 77, 0.45)';
+        ctx.fillStyle = 'rgba(155, 109, 77, 0.07)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 6]);
+        ctx.beginPath();
+        ctx.arc(pending.x, pending.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (pending.mouse) {
+          ctx.strokeStyle = 'rgba(127, 85, 57, .35)';
+          ctx.beginPath(); ctx.moveTo(pending.x, pending.y); ctx.lineTo(pending.mouse.x, pending.mouse.y); ctx.stroke();
+          ctx.fillStyle = 'rgba(127,85,57,.15)';
+          ctx.strokeStyle = 'rgba(127,85,57,.7)';
+          ctx.beginPath(); ctx.arc(pending.mouse.x, pending.mouse.y, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        ctx.fillStyle = '#5f4633';
+        ctx.font = '13px ui-sans-serif, system-ui';
+        const text = `候选高度 h=${fmt(h, 2)}；再次点击确认`;
+        const tx = clamp(pending.x + 16, 8, W - 210);
+        const ty = clamp(pending.y - r - 12, 18, H - 18);
+        ctx.fillText(text, tx, ty);
+        ctx.restore();
+      }
+    }
+
+    function drawPoint(context, p, withLabel = false, scaleX = 1, scaleY = 1) {
+      const x = p.x * scaleX;
+      const y = p.y * scaleY;
+      const roleColor = pointColors[p.role] || pointColors.probe;
+      context.save();
+      if (p.role === 'start' || p.role === 'end') {
+        const r = heightToRadius(p.h) * scaleX;
+        context.fillStyle = roleColor + '18';
+        context.strokeStyle = roleColor + '66';
+        context.lineWidth = 2;
+        context.beginPath();
+        context.arc(x, y, r, 0, Math.PI * 2);
+        context.fill();
+        context.stroke();
+      }
+      context.fillStyle = roleColor;
+      context.strokeStyle = '#fffaf2';
+      context.lineWidth = 3;
+      context.beginPath();
+      context.arc(x, y, 6, 0, Math.PI * 2);
+      context.fill();
+      context.stroke();
+      if (withLabel) {
+        context.font = '700 13px ui-sans-serif, system-ui';
+        context.fillStyle = '#3b3028';
+        context.fillText(getRoleLabel(p), x + 10, y - 10);
+      }
+      context.restore();
+    }
+
+    function mapColor(type, value, aux = {}) {
+      value = clamp(value, 0, 1);
+      if (type === 'distance') {
+        // inverse distance heat: near line is warm/dark, far is light.
+        const v = 1 - value;
+        const r = Math.round(247 - v * 115);
+        const g = Math.round(238 - v * 98);
+        const b = Math.round(218 - v * 124);
+        return [r, g, b, 255];
+      }
+      if (type === 'height') {
+        const r = Math.round(235 - value * 76);
+        const g = Math.round(223 - value * 72);
+        const b = Math.round(201 + value * 22);
+        return [r, g, b, 255];
+      }
+      // darkness map
+      const r = Math.round(255 - value * 210);
+      const g = Math.round(249 - value * 198);
+      const b = Math.round(239 - value * 187);
+      return [r, g, b, 255];
+    }
+
+    function clearMaps() {
+      for (const [canvas, context, label] of [
+        [distanceCanvas, dctx, 'Distance Map'],
+        [heightCanvas, hctx, 'Height Map'],
+        [darknessCanvas, dkctx, 'Darkness Map']
+      ]) {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        const grad = context.createLinearGradient(0, 0, canvas.width, canvas.height);
+        grad.addColorStop(0, '#fffaf1');
+        grad.addColorStop(1, '#f1e2cd');
+        context.fillStyle = grad;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = '#9a8a78';
+        context.font = '14px ui-sans-serif, system-ui';
+        context.textAlign = 'center';
+        context.fillText('请先选取起点 A 与终点 B', canvas.width / 2, canvas.height / 2 - 6);
+        context.fillStyle = '#b6a28d';
+        context.font = '12px ui-sans-serif, system-ui';
+        context.fillText(label, canvas.width / 2, canvas.height / 2 + 18);
+        context.textAlign = 'start';
+      }
+    }
+
+    function drawMaps() {
+      if (!startPoint || !endPoint) { clearMaps(); return; }
+      const distImg = dctx.createImageData(MW, MH);
+      const heightImg = hctx.createImageData(MW, MH);
+      const darkImg = dkctx.createImageData(MW, MH);
+      const diag = Math.hypot(W, H);
+      let maxUsefulDist = 100;
+      // Use 5x expected max thickness for more legible Distance Map.
+      const maxH = Math.max(startPoint.h, endPoint.h);
+      const minH = Math.min(startPoint.h, endPoint.h);
+      const t1 = Math.max(1, getAlpha() * minH + getBeta());
+      const t2 = Math.max(1, getAlpha() * maxH + getBeta());
+      maxUsefulDist = clamp(Math.max(t1, t2) * 5, 35, 180);
+
+      for (let y = 0; y < MH; y++) {
+        for (let x = 0; x < MW; x++) {
+          const gx = (x + .5) / MW * W;
+          const gy = (y + .5) / MH * H;
+          const val = computeAt(gx, gy);
+          const idx = (y * MW + x) * 4;
+          const dNorm = clamp(val.distance / maxUsefulDist, 0, 1);
+          const hNorm = clamp(val.height / 1.2, 0, 1);
+          const dkNorm = clamp(val.darkness, 0, 1);
+          const dc = mapColor('distance', dNorm);
+          const hc = mapColor('height', hNorm);
+          const kc = mapColor('darkness', dkNorm);
+          distImg.data.set(dc, idx);
+          heightImg.data.set(hc, idx);
+          darkImg.data.set(kc, idx);
+        }
+      }
+      dctx.putImageData(distImg, 0, 0);
+      hctx.putImageData(heightImg, 0, 0);
+      dkctx.putImageData(darkImg, 0, 0);
+
+      drawMiniMapOverlay(dctx);
+      drawMiniMapOverlay(hctx);
+      drawMiniMapOverlay(dkctx);
+    }
+
+    function drawMiniMapOverlay(context) {
+      context.save();
+      const sx = MW / W;
+      const sy = MH / H;
+      // segment line
+      if (startPoint && endPoint) {
+        context.strokeStyle = 'rgba(45,36,27,.42)';
+        context.lineWidth = 1.8;
+        context.setLineDash([5, 5]);
+        context.beginPath();
+        context.moveTo(startPoint.x * sx, startPoint.y * sy);
+        context.lineTo(endPoint.x * sx, endPoint.y * sy);
+        context.stroke();
+        context.setLineDash([]);
+      }
+      for (const p of allPoints()) {
+        context.fillStyle = pointColors[p.role] || pointColors.probe;
+        context.strokeStyle = '#fffaf2';
+        context.lineWidth = 2;
+        context.beginPath();
+        context.arc(p.x * sx, p.y * sy, 4.2, 0, Math.PI * 2);
+        context.fill();
+        context.stroke();
+      }
+      context.restore();
+    }
+
+    function updateStatus() {
+      let text = '';
+      if (!startPoint && !endPoint) text = '还没有完整线段。请先选取起点 A，再选取终点 B。';
+      else if (!startPoint) text = '起点 A 已被擦除。请重新选取起点 A 后，系统才会恢复计算。';
+      else if (!endPoint) text = '还缺少终点 B。请继续选取终点 B，随后即可查看 Distance / Height / Darkness。';
+      else text = `线段已建立：A(${fmt(startPoint.x,1)}, ${fmt(startPoint.y,1)}, h=${fmt(startPoint.h,2)}) → B(${fmt(endPoint.x,1)}, ${fmt(endPoint.y,1)}, h=${fmt(endPoint.h,2)})。可以继续添加查询点。`;
+      if (eraseMode) text += ' 当前处于擦除模式：点击已有点即可删除。';
+      statusEl.textContent = text;
+      if (pending) hintEl.textContent = '移动鼠标调整高度圆，下一次点击确认该点。';
+      else if (eraseMode) hintEl.textContent = '擦除模式：点击任意已有点删除。';
+      else if (!startPoint) hintEl.textContent = '请点击画布选取起点 A。';
+      else if (!endPoint) hintEl.textContent = '请点击画布选取终点 B。';
+      else hintEl.textContent = '继续点击画布，可添加查询点 P，用来查看该点的 t、Distance、Height、Thickness、Darkness。';
+    }
+
+    function renderPointList() {
+      const pts = allPoints();
+      if (pts.length === 0) {
+        pointList.innerHTML = '<div class="empty">暂无选取点。<br>在左侧画布上点击一次放置坐标，移动鼠标调整高度，再点击一次确认。</div>';
+        return;
+      }
+      let html = '';
+      for (const p of pts) {
+        const val = computeAt(p.x, p.y);
+        let dotClass = p.role === 'start' ? 'red' : (p.role === 'end' ? 'blue' : 'gold');
+        html += `<div class="point-card">
+          <div class="point-head">
+            <div class="point-name"><span class="dot ${dotClass}"></span><span>${getRoleLabel(p)}</span></div>
+            <button class="point-delete" data-id="${p.id}">擦除</button>
+          </div>
+          <div class="kv">
+            <span>坐标 x</span><b>${fmt(p.x, 1)}</b>
+            <span>坐标 y</span><b>${fmt(p.y, 1)}</b>
+            <span>选取高度 h<sub>picked</sub></span><b>${fmt(p.h, 3)}</b>`;
+        if (val) {
+          html += `
+            <span>投影比例 t<sub>raw</sub></span><b>${fmt(val.tRaw, 3)}</b>
+            <span>裁剪后 t</span><b>${fmt(val.t, 3)}</b>
+            <span>Distance(g)</span><b>${fmt(val.distance, 3)} px</b>
+            <span>h(g) 插值高度</span><b>${fmt(val.height, 3)}</b>
+            <span>Thickness(g)</span><b>${fmt(val.thickness, 3)} px</b>
+            <span>Darkness(g)</span><b>${fmt(val.darkness, 4)}</b>`;
+        } else {
+          html += `
+            <span>计算状态</span><b>需完整 A-B 线段</b>
+            <span>温柔提醒</span><b>选取两个始末点后才会计算</b>`;
+        }
+        html += '</div></div>';
+      }
+      pointList.innerHTML = html;
+      document.querySelectorAll('.point-delete').forEach(btn => {
+        btn.addEventListener('click', e => removePoint(Number(e.currentTarget.dataset.id)));
+      });
+    }
+
+    function update() {
+      updateStatus();
+      drawMain();
+      drawMaps();
+      renderPointList();
+    }
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => toast.classList.remove('show'), 2500);
+    }
+
+    mainCanvas.addEventListener('mousemove', evt => {
+      if (!pending) return;
+      const pos = canvasPos(evt);
+      pending.mouse = pos;
+      pending.radius = Math.hypot(pos.x - pending.x, pos.y - pending.y);
+      drawMain();
+    });
+
+    mainCanvas.addEventListener('mouseleave', () => {
+      if (pending) {
+        pending.mouse = null;
+        drawMain();
+      }
+    });
+
+    mainCanvas.addEventListener('click', evt => {
+      const pos = canvasPos(evt);
+      if (eraseMode) {
+        const target = findNearestPoint(pos.x, pos.y, 18);
+        if (target) removePoint(target.id);
+        else showToast('这里没有可擦除的点。请点击已有点附近。');
+        return;
+      }
+
+      if (!pending) {
+        pending = { x: pos.x, y: pos.y, radius: 0, mouse: pos };
+        updateStatus();
+        drawMain();
+        return;
+      }
+
+      pending.radius = Math.hypot(pos.x - pending.x, pos.y - pending.y);
+      const h = radiusToHeight(pending.radius);
+      const p = makePoint(pending.x, pending.y, h);
+      storePoint(p);
+      pending = null;
+      if (p.role === 'start') showToast('起点 A 已确认。请继续选取终点 B。');
+      else if (p.role === 'end') showToast('终点 B 已确认。现在可以添加查询点并查看数值。');
+      else showToast(`${getRoleLabel(p)} 已添加，右侧已更新计算结果。`);
+      update();
+    });
+
+    eraseBtn.addEventListener('click', () => {
+      eraseMode = !eraseMode;
+      pending = null;
+      eraseBtn.classList.toggle('active', eraseMode);
+      showToast(eraseMode ? '擦除模式已开启：点击已有点删除。' : '擦除模式已关闭。');
+      update();
+    });
+
+    resetBtn.addEventListener('click', () => {
+      startPoint = null;
+      endPoint = null;
+      probes = [];
+      pending = null;
+      nextId = 1;
+      showToast('已清空全部选取点。请重新选取起点和终点。');
+      update();
+    });
+
+    [alphaInput, betaInput, cInput].forEach(input => {
+      input.addEventListener('input', update);
+      input.addEventListener('change', update);
+    });
+
+    document.querySelectorAll('.map-card').forEach(card => {
+      card.addEventListener('click', () => openFullMap(card.dataset.map));
+    });
+
+    function drawFullMap(type) {
+      const source = type === 'distance' ? distanceCanvas : type === 'height' ? heightCanvas : darknessCanvas;
+      fctx.clearRect(0, 0, fullCanvas.width, fullCanvas.height);
+      fctx.fillStyle = '#fffaf2';
+      fctx.fillRect(0, 0, fullCanvas.width, fullCanvas.height);
+      fctx.drawImage(source, 0, 0, fullCanvas.width, fullCanvas.height);
+
+      const sx = fullCanvas.width / W;
+      const sy = fullCanvas.height / H;
+      fctx.save();
+      if (startPoint && endPoint) {
+        fctx.strokeStyle = 'rgba(40, 31, 24, .58)';
+        fctx.lineWidth = 3;
+        fctx.setLineDash([12, 10]);
+        fctx.beginPath();
+        fctx.moveTo(startPoint.x * sx, startPoint.y * sy);
+        fctx.lineTo(endPoint.x * sx, endPoint.y * sy);
+        fctx.stroke();
+        fctx.setLineDash([]);
+      }
+      for (const p of allPoints()) {
+        const x = p.x * sx;
+        const y = p.y * sy;
+        fctx.fillStyle = '#e53935';
+        fctx.strokeStyle = '#fff';
+        fctx.lineWidth = 4;
+        fctx.beginPath();
+        fctx.arc(x, y, 8, 0, Math.PI * 2);
+        fctx.fill();
+        fctx.stroke();
+        fctx.fillStyle = '#2f2924';
+        fctx.font = '700 18px ui-sans-serif, system-ui';
+        fctx.fillText(getRoleLabel(p), x + 12, y - 12);
+      }
+      fctx.restore();
+    }
+
+    function openFullMap(type) {
+      activeFullMap = type;
+      const names = { distance: 'Distance Map：每个像素到线段的距离', height: 'Height Map：按投影位置插值得到的高度', darkness: 'Darkness Map：最终影响强度' };
+      modalTitle.textContent = names[type] || 'Map';
+      overlay.style.display = 'flex';
+      requestAnimationFrame(() => overlay.classList.add('show'));
+      drawFullMap(type);
+    }
+
+    function closeFullMap() {
+      overlay.classList.remove('show');
+      setTimeout(() => { overlay.style.display = 'none'; }, 360);
+    }
+
+    modalClose.addEventListener('click', closeFullMap);
+    overlay.addEventListener('click', e => { if (e.target === overlay) closeFullMap(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && overlay.classList.contains('show')) closeFullMap(); });
+
+    // Add a small default example so the page is useful immediately.
+    startPoint = { id: nextId++, role: 'start', index: 'A', x: 185, y: 305, h: 0.18 };
+    endPoint = { id: nextId++, role: 'end', index: 'B', x: 610, y: 175, h: 0.86 };
+    probes = [
+      { id: nextId++, role: 'probe', index: 1, x: 400, y: 230, h: 0.42 },
+      { id: nextId++, role: 'probe', index: 2, x: 490, y: 330, h: 0.62 }
+    ];
+    update();
+  </script>
+</body>
+</html>
